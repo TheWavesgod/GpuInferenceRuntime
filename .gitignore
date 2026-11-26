@@ -1,0 +1,26 @@
+# Build output
+/build/
+/out/
+
+# Visual Studio
+/.vs/
+*.user
+*.suo
+
+# VS Code local configuration
+/.vscode/
+
+# Local CMake configuration
+CMakeUserPresets.json
+
+# Compiled shaders
+*.spv
+*.spvasm
+
+# Profiling captures
+*.nsys-rep
+*.ncu-rep
+
+# Temporary files
+*.log
+*.tmp
