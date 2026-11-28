@@ -2,8 +2,195 @@
 #include <cstdlib>
 #include <cstdint>
 #include <print>
+#include <string_view>
 
 #include <gir/backend/vulkan/context.hpp>
+
+void printCapabilities(const gir::vulkan::DeviceCapabilities& caps)
+{
+	std::println("\nDevice Capabilities");
+	std::println("--------------------------");
+
+	std::println(
+		"Synchronization2: {}",
+		caps.synchronization2
+	);
+
+	std::println(
+		"Maintenance4: {}",
+		caps.maintenance4
+	);
+
+	std::println(
+		"FP16 arithmetic: {}",
+		caps.shaderFloat16
+	);
+
+	std::println(
+		"INT8 arithmetic: {}",
+		caps.shaderInt8
+	);
+
+	std::println(
+		"16-bit storage: {}",
+		caps.storageBuffer16BitAccess
+	);
+
+	std::println("\nSubgroup Properties");
+	std::println("--------------------------");
+
+	std::println("Size: {}", caps.subgroupSize);
+	std::println("Min size: {}", caps.minSubgroupSize);
+	std::println("Max size: {}", caps.maxSubgroupSize);
+
+	std::println(
+		"Size control: {}",
+		caps.subgroupSizeControl
+	);
+
+	std::println(
+		"Full compute subgroups: {}",
+		caps.computeFullSubgroups
+	);
+
+	std::println(
+		"Supported operations: {:#x}",
+		caps.subgroupSupportedOperations
+	);
+
+	std::println("\nCooperative Matrix");
+	std::println("--------------------------");
+
+	std::println(
+		"KHR cooperative matrix: {}",
+		caps.cooperativeMatrix
+	);
+
+	std::println(
+		"Robust buffer access: {}",
+		caps.cooperativeMatrixRobustBufferAccess
+	);
+
+	std::println(
+		"Supported stages: {:#x}",
+		caps.cooperativeMatrixSupportedStages
+	);
+
+	std::println("\nNVIDIA Cooperative Matrix 2");
+	std::println("--------------------------");
+
+	std::println(
+		"Workgroup scope: {}",
+		caps.cooperativeMatrixWorkgroupScope
+	);
+
+	std::println(
+		"Flexible dimensions: {}",
+		caps.cooperativeMatrixFlexibleDimensions
+	);
+
+	std::println(
+		"Reductions: {}",
+		caps.cooperativeMatrixReductions
+	);
+
+	std::println(
+		"Conversions: {}",
+		caps.cooperativeMatrixConversions
+	);
+
+	std::println(
+		"Per-element operations: {}",
+		caps.cooperativeMatrixPerElementOperations
+	);
+
+	std::println(
+		"Tensor addressing: {}",
+		caps.cooperativeMatrixTensorAddressing
+	);
+
+	std::println(
+		"Block loads: {}",
+		caps.cooperativeMatrixBlockLoads
+	);
+}
+
+constexpr auto componentTypeName(VkComponentTypeKHR type) noexcept
+	-> std::string_view
+{
+	switch (type)
+	{
+	case VK_COMPONENT_TYPE_FLOAT16_KHR:
+		return "FP16";
+
+	case VK_COMPONENT_TYPE_FLOAT32_KHR:
+		return "FP32";
+
+	case VK_COMPONENT_TYPE_FLOAT64_KHR:
+		return "FP64";
+
+	case VK_COMPONENT_TYPE_SINT8_KHR:
+		return "INT8";
+
+	case VK_COMPONENT_TYPE_UINT8_KHR:
+		return "UINT8";
+
+	case VK_COMPONENT_TYPE_SINT32_KHR:
+		return "INT32";
+
+	case VK_COMPONENT_TYPE_UINT32_KHR:
+		return "UINT32";
+
+	default:
+		return "Other";
+	}
+}
+
+void printCooperativeMatrices(
+	const gir::vulkan::DeviceCapabilities& caps)
+{
+	std::println("\nCooperative Matrix Configurations");
+	std::println("----------------------------------");
+
+	std::println(
+		"Configuration count: {}",
+		caps.cooperativeMatrixProperties.size()
+	);
+
+	for (const auto& matrix :
+		caps.cooperativeMatrixProperties)
+	{
+		std::println(
+			"M={} N={} K={} | "
+			"A={} B={} C={} D={} | "
+			"Scope={} | Saturating={}",
+
+			matrix.MSize,
+			matrix.NSize,
+			matrix.KSize,
+
+			componentTypeName(matrix.AType),
+			componentTypeName(matrix.BType),
+			componentTypeName(matrix.CType),
+			componentTypeName(matrix.ResultType),
+
+			matrix.scope == VK_SCOPE_SUBGROUP_KHR
+				? "Subgroup" : 
+				matrix.scope == VK_SCOPE_WORKGROUP_KHR ? 
+					"Workgroup" : "Other",
+
+			matrix.saturatingAccumulation == VK_TRUE
+		);
+
+		std::println(
+			"    Raw types: {}, {}, {}, {}",
+			static_cast<int>(matrix.AType),
+			static_cast<int>(matrix.BType),
+			static_cast<int>(matrix.CType),
+			static_cast<int>(matrix.ResultType)
+		);
+	}
+}
 
 int main()
 {
@@ -44,39 +231,6 @@ int main()
 		? "Enabled"
 		: "Disabled"
 	);
-
-	if (config.enableValidation)
-	{
-		const auto submitDebugMessage =
-			reinterpret_cast<PFN_vkSubmitDebugUtilsMessageEXT>(
-				vkGetInstanceProcAddr(
-					context->instance(),
-					"vkSubmitDebugUtilsMessageEXT"
-				));
-
-		if (!submitDebugMessage)
-		{
-			std::println(
-				stderr,
-				"Failed to load debug message function."
-			);
-			return EXIT_FAILURE;
-		}
-
-		const VkDebugUtilsMessengerCallbackDataEXT message
-		{
-			.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT,
-			.pMessageIdName = "GIR.DebugTest",
-			.pMessage = "Debug messenger verification successful."
-		};
-
-		submitDebugMessage(
-			context->instance(),
-			VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
-			VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT,
-			&message
-		);
-	}
 
 	const auto& info = context->physicalDeviceInfo();
 	const auto& properties = info.properties;
@@ -219,6 +373,9 @@ int main()
 			type.propertyFlags
 		);
 	}
+
+	printCapabilities(context->capabilities());
+	printCooperativeMatrices(context->capabilities());
 
 	return EXIT_SUCCESS;
 }

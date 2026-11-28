@@ -4,6 +4,7 @@
 #include <vulkan/vulkan.h>
 
 #include <gir/backend/vulkan/physical_device.hpp>
+#include <gir/backend/vulkan/device_capabilities.hpp>
 
 namespace gir::vulkan
 {
@@ -58,12 +59,20 @@ namespace gir::vulkan
 			return m_physicalDeviceInfo.computeQueueFamilyIndex;
 		}
 
+		[[nodiscard]]
+		auto capabilities() const noexcept
+			-> const DeviceCapabilities&
+		{
+			return m_capabilities;
+		}
+
 	private:
 		explicit VulkanContext(VkInstance instance) noexcept;
 
 		VkInstance m_instance{ VK_NULL_HANDLE };
 
 		PhysicalDeviceInfo m_physicalDeviceInfo{};
+		DeviceCapabilities m_capabilities{};
 
 		VkDebugUtilsMessengerEXT m_debugMessenger{ VK_NULL_HANDLE };
 
