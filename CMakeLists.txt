@@ -13,6 +13,7 @@ find_package(Vulkan 1.4 REQUIRED)
 # Runtime library
 add_library(gir STATIC
 	src/backend/vulkan/context.cpp
+	src/backend/vulkan/physical_device.cpp
 )
 
 target_include_directories(gir PUBLIC

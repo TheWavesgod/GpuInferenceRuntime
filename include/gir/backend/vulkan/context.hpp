@@ -3,6 +3,8 @@
 #include <expected>
 #include <vulkan/vulkan.h>
 
+#include <gir/backend/vulkan/physical_device.hpp>
+
 namespace gir::vulkan
 {
 	struct VulkanContextCreateInfo
@@ -35,10 +37,33 @@ namespace gir::vulkan
 		[[nodiscard]]
 		auto instance() const noexcept -> VkInstance { return m_instance; }
 
+		[[nodiscard]]
+		auto physicalDevice() const noexcept
+			-> VkPhysicalDevice 
+		{
+			return m_physicalDeviceInfo.handle;
+		}
+
+		[[nodiscard]]
+		auto physicalDeviceInfo() const noexcept
+			-> const PhysicalDeviceInfo&
+		{
+			return m_physicalDeviceInfo;
+		}
+
+		[[nodiscard]]
+		auto computeQueueFamilyIndex() const noexcept
+			-> std::uint32_t
+		{
+			return m_physicalDeviceInfo.computeQueueFamilyIndex;
+		}
+
 	private:
 		explicit VulkanContext(VkInstance instance) noexcept;
 
 		VkInstance m_instance{ VK_NULL_HANDLE };
+
+		PhysicalDeviceInfo m_physicalDeviceInfo{};
 
 		VkDebugUtilsMessengerEXT m_debugMessenger{ VK_NULL_HANDLE };
 

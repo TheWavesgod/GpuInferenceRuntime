@@ -161,6 +161,7 @@ namespace gir::vulkan
 
 	VulkanContext::VulkanContext(VulkanContext&& other) noexcept
 		: m_instance(std::exchange(other.m_instance, VK_NULL_HANDLE)),
+		m_physicalDeviceInfo(std::exchange(other.m_physicalDeviceInfo, PhysicalDeviceInfo{})),
 		m_debugMessenger(std::exchange(other.m_debugMessenger, VK_NULL_HANDLE)),
 		m_destroyDebugMessenger(std::exchange(other.m_destroyDebugMessenger, nullptr))
 	{
@@ -308,6 +309,13 @@ namespace gir::vulkan
 
 			context.m_debugMessenger = messenger;
 		}
+
+		// PhysicDevice
+		const auto physicalDevice = selectPhysicalDevice(context.m_instance);
+		if (!physicalDevice)
+			return std::unexpected{ physicalDevice.error() };
+
+		context.m_physicalDeviceInfo = *physicalDevice;
 
 		return context;
 	}
