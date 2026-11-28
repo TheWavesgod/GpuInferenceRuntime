@@ -10,33 +10,54 @@ project(
 # Dependencies
 find_package(Vulkan 1.4 REQUIRED)
 
+# Runtime library
+add_library(gir STATIC
+	src/backend/vulkan/context.cpp
+)
+
+target_include_directories(gir PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+target_compile_features(gir PUBLIC cxx_std_23)
+
+set_target_properties(gir PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+target_link_libraries(gir PUBLIC
+    Vulkan::Vulkan
+)
+
 # Application
 add_executable(gir_demo
 	src/main.cpp
 )
 
-# Language standard
-target_compile_features(gir_demo PRIVATE cxx_std_23)
+target_link_libraries(gir_demo PRIVATE
+    gir
+)
 
 set_target_properties(gir_demo PROPERTIES
 	CXX_EXTENSIONS OFF
 )
 
-# compiler options
-if(MSVC)
-	target_compile_options(gir_demo PRIVATE 
-	/W4 
-	/permissive-
-	/Zc:__cplusplus
-	/utf-8
-	)
-endif()
-	
-# Link dependencies
-target_link_libraries(gir_demo PRIVATE 
-	Vulkan::Vulkan
+target_compile_definitions(gir_demo PRIVATE
+    GIR_ENABLE_VALIDATION=$<IF:$<CONFIG:Debug>,1,0>
 )
 
+# compiler options
+if(MSVC)
+	foreach(target IN ITEMS gir gir_demo)
+		target_compile_options(${target} PRIVATE 
+			/W4 
+			/permissive-
+			/Zc:__cplusplus
+			/utf-8
+		)
+	endforeach()
+endif()
+	
 
 # Shader toolchain
 find_program(SLANG_COMPILER

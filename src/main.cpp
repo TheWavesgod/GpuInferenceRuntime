@@ -1,65 +1,81 @@
-#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
-#include <expected>
 #include <print>
 
-#include <vulkan/vulkan.h>
-
-[[nodiscard]]
-static auto queryVulkanInstanceVersion() -> std::expected<std::uint32_t, VkResult>
-{
-	std::uint32_t version{};
-
-	const auto result = vkEnumerateInstanceVersion(&version);
-
-	if (result != VK_SUCCESS)
-	{
-		return std::unexpected{ result };
-	}
-
-	return version;
-}
+#include <gir/backend/vulkan/context.hpp>
 
 int main()
 {
 	std::println("GPU Inference Runtime");
 	std::println("=====================");
-	std::println("C++ standard: {}", __cplusplus);
 
-	const auto version = queryVulkanInstanceVersion();
+	constexpr gir::vulkan::VulkanContextCreateInfo config
+	{
+		.enableValidation = GIR_ENABLE_VALIDATION != 0,
+		.enableSynchronizationValidation = GIR_ENABLE_VALIDATION != 0
+	};
 
-	if (!version)
+	const auto context = gir::vulkan::VulkanContext::create(config);
+
+	if (!context)
 	{
 		std::println(
 			stderr,
-			"Failed to query Vulkan instance version: {}", 
-			static_cast<int>(version.error())
+			"Failed to create Vulkan context: {}",
+			static_cast<int>(context.error())
 		);
 
 		return EXIT_FAILURE;
 	}
 
+	std::println("Vulkan instance created successfully.");
 	std::println(
-		"Vulkan loader API: {}.{}.{}",
-		VK_API_VERSION_MAJOR(*version),
-		VK_API_VERSION_MINOR(*version),
-		VK_API_VERSION_PATCH(*version)
+		"Validation: {}",
+		config.enableValidation
+		? "Enabled"
+		: "Disabled"
 	);
 
 	std::println(
-		"Vulkan header version: {}",
-		VK_HEADER_VERSION
+		"Synchronization validation: {}",
+		config.enableValidation &&
+		config.enableSynchronizationValidation
+		? "Enabled"
+		: "Disabled"
 	);
 
-	if (VK_API_VERSION_MAJOR(*version) < 1 ||
-		(VK_API_VERSION_MAJOR(*version) == 1 &&
-			VK_API_VERSION_MINOR(*version) < 4))
+	if (config.enableValidation)
 	{
-		std::println(stderr, "Vulkan 1.4 or higher is required.");
-		return EXIT_FAILURE;
-	}
+		const auto submitDebugMessage =
+			reinterpret_cast<PFN_vkSubmitDebugUtilsMessageEXT>(
+				vkGetInstanceProcAddr(
+					context->instance(),
+					"vkSubmitDebugUtilsMessageEXT"
+				));
 
-	std::println("Environment verification passed.");
+		if (!submitDebugMessage)
+		{
+			std::println(
+				stderr,
+				"Failed to load debug message function."
+			);
+			return EXIT_FAILURE;
+		}
+
+		const VkDebugUtilsMessengerCallbackDataEXT message
+		{
+			.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT,
+			.pMessageIdName = "GIR.DebugTest",
+			.pMessage = "Debug messenger verification successful."
+		};
+
+		submitDebugMessage(
+			context->instance(),
+			VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+			VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT,
+			&message
+		);
+	}
 
 	return EXIT_SUCCESS;
 }
