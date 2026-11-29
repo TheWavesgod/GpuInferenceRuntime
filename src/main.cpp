@@ -141,6 +141,15 @@ constexpr auto componentTypeName(VkComponentTypeKHR type) noexcept
 	case VK_COMPONENT_TYPE_UINT32_KHR:
 		return "UINT32";
 
+	case VK_COMPONENT_TYPE_BFLOAT16_KHR:
+		return "BF16";
+
+	case VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT:
+		return "FP8 E4M3";
+
+	case VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT:
+		return "FP8 E5M2";
+
 	default:
 		return "Other";
 	}
