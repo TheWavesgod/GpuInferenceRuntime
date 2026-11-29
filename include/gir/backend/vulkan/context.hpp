@@ -80,9 +80,20 @@ namespace gir::vulkan
 			return m_computeQueue;
 		}
 
+		[[nodiscard]]
+		auto commandPool() const noexcept 
+			-> VkCommandPool
+		{
+			return m_commandPool;
+		}
+
 	private:
 		[[nodiscard]]
 		auto createLogicalDevice()
+			-> std::expected<void, VkResult>;
+
+		[[nodiscard]]
+		auto createCommandPool()
 			-> std::expected<void, VkResult>;
 
 	private:
@@ -95,6 +106,8 @@ namespace gir::vulkan
 
 		VkDevice m_device{ VK_NULL_HANDLE };
 		VkQueue m_computeQueue{ VK_NULL_HANDLE };
+
+		VkCommandPool m_commandPool{ VK_NULL_HANDLE };
 
 		VkDebugUtilsMessengerEXT m_debugMessenger{ VK_NULL_HANDLE };
 

@@ -4,6 +4,9 @@
 #include <print>
 #include <string_view>
 
+#include <expected>
+#include <limits>
+
 #include <gir/backend/vulkan/context.hpp>
 
 void printCapabilities(const gir::vulkan::DeviceCapabilities& caps)
@@ -199,6 +202,121 @@ void printCooperativeMatrices(
 			static_cast<int>(matrix.ResultType)
 		);
 	}
+}
+
+[[nodiscard]]
+auto testCommandSubmission(const gir::vulkan::VulkanContext& context)
+	-> std::expected<void, VkResult>
+{
+	const auto device = context.device();
+	const auto pool = context.commandPool();
+	const auto queue = context.computeQueue();
+
+	// 1. Allocate command buffer
+	const VkCommandBufferAllocateInfo allocateInfo
+	{
+		.sType =VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = pool,
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+		.commandBufferCount = 1
+	};
+
+	VkCommandBuffer commandBuffer{ VK_NULL_HANDLE };
+	auto result = vkAllocateCommandBuffers(device,
+		&allocateInfo, &commandBuffer);
+	if (result != VK_SUCCESS)
+		return std::unexpected{ result };
+
+	// 2. Begin recording
+	const VkCommandBufferBeginInfo beginInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+	};
+
+	result = vkBeginCommandBuffer(
+		commandBuffer, &beginInfo);
+	if (result != VK_SUCCESS)
+	{
+		vkFreeCommandBuffers(device, pool, 1, &commandBuffer);
+		return std::unexpected{ result };
+	}
+
+	// No GPU commands recorded yet.
+	// 3. End recording
+	result = vkEndCommandBuffer(commandBuffer);
+	if (result != VK_SUCCESS)
+	{
+		vkFreeCommandBuffers(device, pool, 1, &commandBuffer);
+		return std::unexpected{ result };
+	}
+
+	// 4. Create fence
+	const VkFenceCreateInfo fenceInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+	};
+	VkFence fence{ VK_NULL_HANDLE };
+	result = vkCreateFence(device,
+		&fenceInfo, nullptr, &fence);
+	if (result != VK_SUCCESS)
+	{
+		vkFreeCommandBuffers(device, pool, 1, &commandBuffer);
+		return std::unexpected{ result };
+	}
+
+	// 5. Prepare submission
+	const VkCommandBufferSubmitInfo commandInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+		.commandBuffer = commandBuffer,
+		.deviceMask = 1
+	};
+
+	const VkSubmitInfo2 submitInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+		.commandBufferInfoCount = 1,
+		.pCommandBufferInfos = &commandInfo
+	};
+
+	// 6. Submit
+	result = vkQueueSubmit2(queue, 1,
+		&submitInfo, fence);
+	if (result == VK_SUCCESS)
+	{
+		// 7. Wait for completion
+		result = vkWaitForFences(device, 1, &fence, VK_TRUE, 
+			std::numeric_limits<std::uint64_t>::max());
+
+		if (result != VK_SUCCESS &&
+			result != VK_ERROR_DEVICE_LOST)
+		{
+			// Exceptional recovery for the smoke test.
+			// Do not release potentially pending resources.
+			const auto idleResult = vkDeviceWaitIdle(device);
+
+			if (idleResult != VK_SUCCESS &&
+				idleResult != VK_ERROR_DEVICE_LOST)
+			{
+				std::println(
+					stderr,
+					"Unable to establish GPU completion."
+				);
+				std::abort();
+			}
+		}
+	}
+
+	// 8. Release resources
+	vkDestroyFence(device, fence, nullptr);
+	vkFreeCommandBuffers(device, pool,
+		1, &commandBuffer);
+
+	if (result != VK_SUCCESS)
+		return std::unexpected{ result };
+	
+	return {};
 }
 
 int main()
@@ -411,6 +529,34 @@ int main()
 	std::println("  Maintenance4");
 
 	std::println("Enabled device extensions: 0");
+
+	std::println("\nCommand Submission");
+	std::println("--------------------------");
+
+	std::println(
+		"Command pool created: {}",
+		context->commandPool() != VK_NULL_HANDLE
+	);
+
+	const auto submissionResult =
+		testCommandSubmission(*context);
+
+	if (!submissionResult)
+	{
+		std::println(
+			stderr,
+			"Command submission failed: {}",
+			static_cast<int>(
+				submissionResult.error()
+				)
+		);
+
+		return EXIT_FAILURE;
+	}
+
+	std::println("Command buffer submitted successfully.");
+	std::println("Fence wait completed.");
+	std::println("Command submission smoke test passed.");
 
 	return EXIT_SUCCESS;
 }
