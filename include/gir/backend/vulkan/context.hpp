@@ -66,6 +66,25 @@ namespace gir::vulkan
 			return m_capabilities;
 		}
 
+		[[nodiscard]]
+		auto device() const noexcept 
+			-> VkDevice
+		{
+			return m_device;
+		}
+
+		[[nodiscard]]
+		auto computeQueue() const noexcept 
+			-> VkQueue
+		{
+			return m_computeQueue;
+		}
+
+	private:
+		[[nodiscard]]
+		auto createLogicalDevice()
+			-> std::expected<void, VkResult>;
+
 	private:
 		explicit VulkanContext(VkInstance instance) noexcept;
 
@@ -73,6 +92,9 @@ namespace gir::vulkan
 
 		PhysicalDeviceInfo m_physicalDeviceInfo{};
 		DeviceCapabilities m_capabilities{};
+
+		VkDevice m_device{ VK_NULL_HANDLE };
+		VkQueue m_computeQueue{ VK_NULL_HANDLE };
 
 		VkDebugUtilsMessengerEXT m_debugMessenger{ VK_NULL_HANDLE };
 

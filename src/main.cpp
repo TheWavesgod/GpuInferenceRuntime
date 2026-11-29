@@ -141,6 +141,15 @@ constexpr auto componentTypeName(VkComponentTypeKHR type) noexcept
 	case VK_COMPONENT_TYPE_UINT32_KHR:
 		return "UINT32";
 
+	case VK_COMPONENT_TYPE_BFLOAT16_KHR:
+		return "BF16";
+
+	case VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT:
+		return "FP8 E4M3";
+
+	case VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT:
+		return "FP8 E5M2";
+
 	default:
 		return "Other";
 	}
@@ -376,6 +385,32 @@ int main()
 
 	printCapabilities(context->capabilities());
 	printCooperativeMatrices(context->capabilities());
+
+	std::println("\nLogical Device");
+	std::println("--------------------------");
+
+	std::println(
+		"Device created: {}",
+		context->device() != VK_NULL_HANDLE
+	);
+
+	std::println(
+		"Compute queue acquired: {}",
+		context->computeQueue() != VK_NULL_HANDLE
+	);
+
+	std::println(
+		"Queue family: {}",
+		context->computeQueueFamilyIndex()
+	);
+
+	std::println("Requested queue count: 1");
+
+	std::println("Enabled device features:");
+	std::println("  Synchronization2");
+	std::println("  Maintenance4");
+
+	std::println("Enabled device extensions: 0");
 
 	return EXIT_SUCCESS;
 }
