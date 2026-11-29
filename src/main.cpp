@@ -6,8 +6,10 @@
 
 #include <expected>
 #include <limits>
+#include <utility>
 
 #include <gir/backend/vulkan/context.hpp>
+#include <gir/backend/vulkan/buffer.hpp>
 
 void printCapabilities(const gir::vulkan::DeviceCapabilities& caps)
 {
@@ -319,6 +321,98 @@ auto testCommandSubmission(const gir::vulkan::VulkanContext& context)
 	return {};
 }
 
+[[nodiscard]]
+auto testBufferCreation(
+	const gir::vulkan::VulkanContext& context)
+	-> std::expected<void, VkResult>
+{
+	using gir::vulkan::Buffer;
+	using gir::vulkan::BufferDescriptor;
+
+	const BufferDescriptor desc
+	{
+		.size = 4096,
+		.usage =
+			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+		.requiredMemoryProperties =
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+			VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+		.preferredMemoryProperties =
+			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+	};
+
+	auto buffer = Buffer::create(context, desc);
+
+	if (!buffer)
+	{
+		return std::unexpected{ buffer.error() };
+	}
+
+	std::println("\nGPU Buffer");
+	std::println("--------------------------");
+
+	std::println(
+		"Buffer created: {}",
+		buffer->handle() != VK_NULL_HANDLE
+	);
+
+	std::println(
+		"Requested size: {} bytes",
+		buffer->size()
+	);
+
+	std::println(
+		"Allocation size: {} bytes",
+		buffer->allocationSize()
+	);
+
+	std::println(
+		"Binding alignment: {} bytes",
+		buffer->alignment()
+	);
+
+	std::println(
+		"Memory type index: {}",
+		buffer->memoryTypeIndex()
+	);
+
+	std::println(
+		"Memory property flags: {:#x}",
+		buffer->memoryProperties()
+	);
+
+	std::println(
+		"Host visible: {}",
+		buffer->isHostVisible()
+	);
+
+	std::println(
+		"Host coherent: {}",
+		buffer->isHostCoherent()
+	);
+
+	// Verify ownership transfer.
+	auto movedBuffer = std::move(*buffer);
+
+	const bool moveSuccessful =
+		buffer->handle() == VK_NULL_HANDLE &&
+		movedBuffer.handle() != VK_NULL_HANDLE;
+
+	std::println(
+		"Move ownership test: {}",
+		moveSuccessful
+	);
+
+	if (!moveSuccessful)
+	{
+		return std::unexpected{
+			VK_ERROR_INITIALIZATION_FAILED
+		};
+	}
+
+	return {};
+}
+
 int main()
 {
 	std::println("GPU Inference Runtime");
@@ -557,6 +651,22 @@ int main()
 	std::println("Command buffer submitted successfully.");
 	std::println("Fence wait completed.");
 	std::println("Command submission smoke test passed.");
+
+	const auto bufferResult =
+		testBufferCreation(*context);
+
+	if (!bufferResult)
+	{
+		std::println(
+			stderr,
+			"Buffer creation test failed: {}",
+			static_cast<int>(bufferResult.error())
+		);
+
+		return EXIT_FAILURE;
+	}
+
+	std::println("Buffer creation test passed.");
 
 	return EXIT_SUCCESS;
 }
