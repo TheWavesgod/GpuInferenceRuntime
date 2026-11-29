@@ -15,6 +15,7 @@ add_library(gir STATIC
 	src/backend/vulkan/context.cpp
 	src/backend/vulkan/physical_device.cpp
 	src/backend/vulkan/device_capabilities.cpp
+	src/backend/vulkan/buffer.cpp
 )
 
 target_include_directories(gir PUBLIC

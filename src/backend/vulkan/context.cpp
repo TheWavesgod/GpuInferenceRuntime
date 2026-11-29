@@ -163,6 +163,9 @@ namespace gir::vulkan
 		: m_instance(std::exchange(other.m_instance, VK_NULL_HANDLE)),
 		m_physicalDeviceInfo(std::exchange(other.m_physicalDeviceInfo, PhysicalDeviceInfo{})),
 		m_capabilities(std::move(other.m_capabilities)),
+		m_device(std::exchange(other.m_device, VK_NULL_HANDLE)),
+		m_computeQueue(std::exchange(other.m_computeQueue, VK_NULL_HANDLE)),
+		m_commandPool(std::exchange(other.m_commandPool, VK_NULL_HANDLE)),
 		m_debugMessenger(std::exchange(other.m_debugMessenger, VK_NULL_HANDLE)),
 		m_destroyDebugMessenger(std::exchange(other.m_destroyDebugMessenger, nullptr))
 	{
@@ -171,6 +174,16 @@ namespace gir::vulkan
 	
 	VulkanContext::~VulkanContext() noexcept
 	{
+		if (m_commandPool != VK_NULL_HANDLE)
+		{
+			vkDestroyCommandPool(m_device, m_commandPool, nullptr);
+		}
+
+		if (m_device != VK_NULL_HANDLE)
+		{
+			vkDestroyDevice(m_device, nullptr);
+		}
+
 		if (m_debugMessenger != VK_NULL_HANDLE)
 		{
 			m_destroyDebugMessenger(m_instance, m_debugMessenger, nullptr);
@@ -327,7 +340,93 @@ namespace gir::vulkan
 
 		context.m_capabilities = std::move(*capabilities);
 
+		const auto deviceResult = context.createLogicalDevice();
+		if (!deviceResult)
+			return std::unexpected{ deviceResult.error() };
+
+		const auto poolResult = context.createCommandPool();
+		if (!poolResult)
+			return std::unexpected{ poolResult.error() };
+
 		return context;
+	}
+
+	auto VulkanContext::createLogicalDevice()
+		-> std::expected<void, VkResult>
+	{
+		if (!m_capabilities.synchronization2 ||
+			!m_capabilities.maintenance4)
+			return std::unexpected{ VK_ERROR_FEATURE_NOT_PRESENT };
+
+		// Queue configuration
+		constexpr float queuePriority = 1.0f;
+
+		const VkDeviceQueueCreateInfo queueInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+			.queueFamilyIndex = m_physicalDeviceInfo.computeQueueFamilyIndex,
+			.queueCount = 1,
+			.pQueuePriorities = &queuePriority
+		};
+
+		// Required Vulkan 1.3 features
+		VkPhysicalDeviceVulkan13Features features13
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+			.synchronization2 = VK_TRUE,
+			.maintenance4 = VK_TRUE
+		};
+
+		VkPhysicalDeviceFeatures2 features
+		{
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+			.pNext = &features13
+		};
+
+		// Logical device configuration
+		const VkDeviceCreateInfo deviceCreateInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+			.pNext = &features,
+			.queueCreateInfoCount = 1,
+			.pQueueCreateInfos = &queueInfo,
+			.enabledExtensionCount = 0,
+			.ppEnabledExtensionNames = nullptr,
+			.pEnabledFeatures = nullptr
+		};
+
+		VkDevice device{ VK_NULL_HANDLE };
+		const auto result = vkCreateDevice(m_physicalDeviceInfo.handle,
+			&deviceCreateInfo, nullptr, &device);
+		if (result != VK_SUCCESS)
+			return std::unexpected{ result };
+
+		m_device = device;
+
+		vkGetDeviceQueue(m_device, m_physicalDeviceInfo.computeQueueFamilyIndex,
+			0, &m_computeQueue);
+
+		return {};
+	}
+
+	auto VulkanContext::createCommandPool()
+		-> std::expected<void, VkResult>
+	{
+		const VkCommandPoolCreateInfo createInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+			.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+			.queueFamilyIndex =
+				m_physicalDeviceInfo.computeQueueFamilyIndex
+		};
+
+		const auto result = vkCreateCommandPool(m_device,
+			&createInfo, nullptr, &m_commandPool);
+
+		if (result != VK_SUCCESS)
+			return std::unexpected{ result };
+
+		return {};
 	}
 
 } // namespace gir::vulkan
