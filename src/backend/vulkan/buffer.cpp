@@ -4,6 +4,8 @@
 #include <bit>
 #include <optional>
 #include <utility>
+#include <algorithm>
+#include <cstring>
 
 namespace gir::vulkan
 {
@@ -73,8 +75,10 @@ namespace gir::vulkan
 		, m_size(std::exchange(other.m_size, 0))
 		, m_allocationSize(std::exchange(other.m_allocationSize, 0))
 		, m_alignment(std::exchange(other.m_alignment, 0))
+		, m_nonCoherentAtomSize(std::exchange(other.m_nonCoherentAtomSize, 1))
 		, m_memoryTypeIndex(std::exchange(other.m_memoryTypeIndex, 0))
 		, m_memoryProperties(std::exchange(other.m_memoryProperties, 0))
+		, m_mappedData(std::exchange(other.m_mappedData, nullptr))
 	{
 	}
 
@@ -92,9 +96,10 @@ namespace gir::vulkan
 		m_size = std::exchange(other.m_size, 0);
 		m_allocationSize = std::exchange(other.m_allocationSize, 0);
 		m_alignment = std::exchange(other.m_alignment, 0);
+		m_nonCoherentAtomSize = std::exchange(other.m_nonCoherentAtomSize, 1);
 		m_memoryTypeIndex = std::exchange(other.m_memoryTypeIndex, 0);
 		m_memoryProperties = std::exchange(other.m_memoryProperties, 0);
-
+		m_mappedData = std::exchange(other.m_mappedData, nullptr);
 		return *this;
 	}
 
@@ -107,7 +112,8 @@ namespace gir::vulkan
 
 		Buffer buffer(context.device());
 		buffer.m_size = desc.size;
-		
+		buffer.m_nonCoherentAtomSize = context.physicalDeviceInfo().properties.limits.nonCoherentAtomSize;
+
 		// 1. Create buffer resource
 		const VkBufferCreateInfo bufferInfo
 		{
@@ -118,7 +124,7 @@ namespace gir::vulkan
 		};
 
 		VkBuffer handle{ VK_NULL_HANDLE };
-		auto result = vkCreateBuffer(context.device(), 
+		auto result = vkCreateBuffer(context.device(),
 			&bufferInfo, nullptr, &buffer.m_buffer);
 		if (result != VK_SUCCESS)
 			return std::unexpected{ result };
@@ -153,9 +159,9 @@ namespace gir::vulkan
 		const auto& memoryProperties =
 			context.physicalDeviceInfo().memoryProperties;
 
-		const auto memoryType = selectMemoryType(memoryProperties, 
+		const auto memoryType = selectMemoryType(memoryProperties,
 			memoryRequirements.memoryTypeBits,
-			desc.requiredMemoryProperties, 
+			desc.requiredMemoryProperties,
 			desc.preferredMemoryProperties);
 
 		if (!memoryType)
@@ -199,11 +205,21 @@ namespace gir::vulkan
 		if (result != VK_SUCCESS)
 			return std::unexpected{ result };
 
+		if (buffer.isHostVisible())
+		{
+			const auto mapResult =
+				buffer.mapMemory();
+			if (!mapResult)
+				return std::unexpected{ mapResult.error() };
+		}
+
 		return buffer;
 	}
 
 	void Buffer::release() noexcept
 	{
+		unmapMemory();
+
 		if (m_buffer != VK_NULL_HANDLE)
 			vkDestroyBuffer(m_device, m_buffer, nullptr);
 
@@ -220,5 +236,137 @@ namespace gir::vulkan
 
 		m_memoryTypeIndex = 0;
 		m_memoryProperties = 0;
+	}
+
+	auto Buffer::mapMemory()
+		-> std::expected<void, VkResult>
+	{
+		if (!isHostVisible())
+			return std::unexpected{ VK_ERROR_MEMORY_MAP_FAILED };
+
+		if (m_mappedData != nullptr)
+			return {};
+
+		const VkMemoryMapInfo mapInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO,
+			.memory = m_deviceMemory,
+			.offset = 0,
+			.size = VK_WHOLE_SIZE
+		};
+
+		void* data = nullptr;
+		const auto result = vkMapMemory2(m_device, &mapInfo, &data);
+		if (result != VK_SUCCESS)
+			return std::unexpected{ result };
+
+		m_mappedData = static_cast<std::byte*>(data);
+		return {};
+	}
+
+	void Buffer::unmapMemory() noexcept
+	{
+		if (m_mappedData == nullptr)
+			return;
+
+		vkUnmapMemory(m_device, m_deviceMemory);
+		m_mappedData = nullptr;
+	}
+
+	auto Buffer::makeMappedMemoryRange(
+		VkDeviceSize offset, VkDeviceSize size) const noexcept
+		-> VkMappedMemoryRange
+	{
+		const auto atomSize = m_nonCoherentAtomSize;
+		const auto alignedOffset = offset - offset % atomSize;
+		const auto end = offset + size;
+		const auto remainder = end % atomSize;
+		const auto padding = remainder == 0 ? 0 : atomSize - remainder;
+
+		const auto availablePadding = m_allocationSize - end;
+		const auto alignedEnd = end + std::min(padding, availablePadding);
+
+		return VkMappedMemoryRange{
+			.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+			.memory = m_deviceMemory,
+			.offset = alignedOffset,
+			.size = alignedEnd - alignedOffset
+		};
+	}
+
+	auto Buffer::flush(VkDeviceSize offset, VkDeviceSize size)
+		->std::expected<void, VkResult>
+	{
+		if (isHostCoherent() || size == 0)
+			return {};
+
+		const auto range = makeMappedMemoryRange(offset, size);
+
+		const auto result = vkFlushMappedMemoryRanges(m_device, 1, &range);
+		if (result != VK_SUCCESS)
+			return std::unexpected{ result };
+		return {};
+	}
+
+	auto Buffer::invalidate(VkDeviceSize offset, VkDeviceSize size)
+		->std::expected<void, VkResult>
+	{
+		if (isHostCoherent() || size == 0)
+			return {};
+
+		const auto range = makeMappedMemoryRange(offset, size);
+		
+		const auto result = vkInvalidateMappedMemoryRanges(m_device, 1, &range);
+		if (result != VK_SUCCESS)
+			return std::unexpected{ result };
+		return {};
+	}
+
+	auto Buffer::uploadBytes(
+		std::span<const std::byte> data,
+		VkDeviceSize offset)
+		->std::expected<void, VkResult>
+	{
+		if (!isMapped())
+			return std::unexpected{ VK_ERROR_MEMORY_MAP_FAILED };
+
+		// bounds check are not using 
+		// if (offset + byteCount > size_)
+		// as integer addition may cause overflow.
+		const auto byteCount = static_cast<VkDeviceSize>(data.size_bytes());
+		if (offset > m_size || byteCount > m_size - offset) // ! worth remember
+			return std::unexpected{ VK_ERROR_INITIALIZATION_FAILED };
+
+		if (data.empty())
+			return {};
+
+		std::memcpy(m_mappedData + offset, data.data(), data.size_bytes());
+
+		return flush(offset, byteCount);
+	}
+
+	auto Buffer::downloadBytes(
+		std::span<std::byte> data,
+		VkDeviceSize offset)
+		-> std::expected<void, VkResult>
+	{
+		if (!isMapped())
+			return std::unexpected{ VK_ERROR_MEMORY_MAP_FAILED };
+
+		const auto byteCount = static_cast<VkDeviceSize>(data.size_bytes());
+		if (offset > m_size || byteCount > m_size - offset)
+			return std::unexpected{ VK_ERROR_INITIALIZATION_FAILED };
+
+		if (data.empty())
+			return {};
+
+		const auto invalidateResult =
+			invalidate(offset, byteCount);
+		if (!invalidateResult)
+			return std::unexpected{ invalidateResult.error() };
+
+		std::memcpy(data.data(), m_mappedData + offset, data.size_bytes());
+		
+		return {};
 	}
 } // namespace gir::vulkan

@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <expected>
+#include <cstddef>
+#include <span>
+#include <type_traits>
 
 #include <vulkan/vulkan.h>
 
@@ -17,6 +20,10 @@ namespace gir::vulkan
 		VkMemoryPropertyFlags preferredMemoryProperties{};
 	};
 
+    // The caller must ensure that no conflicting GPU
+    // accesses are pending before host reads or writes.
+    //
+    // This class does not perform GPU synchronization.
 	class Buffer final
 	{
 	public:
@@ -37,7 +44,7 @@ namespace gir::vulkan
 		auto operator=(Buffer&& other) noexcept
 			-> Buffer&;
 
-		[[nodsicard]]
+		[[nodiscard]]
 		auto handle() const noexcept
 			-> VkBuffer
 		{
@@ -77,21 +84,79 @@ namespace gir::vulkan
         }
 
         [[nodiscard]]
-        auto isHostVisible() const noexcept -> bool
+        auto isHostVisible() const noexcept 
+            -> bool
         {
             return (m_memoryProperties &
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
         }
 
         [[nodiscard]]
-        auto isHostCoherent() const noexcept -> bool
+        auto isHostCoherent() const noexcept 
+            -> bool
         {
             return (m_memoryProperties &
                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
         }
 
+        [[nodiscard]]
+        auto isMapped() const noexcept
+            -> bool
+        {
+            return m_mappedData != nullptr;
+        }
+
+        [[nodiscard]]
+        auto uploadBytes(std::span<const std::byte> data,
+            VkDeviceSize offset = 0)
+            -> std::expected<void, VkResult>;
+
+        [[nodiscard]]
+        auto downloadBytes(std::span<std::byte> data,
+            VkDeviceSize offset = 0)
+            -> std::expected<void, VkResult>;
+
+        template<typename T> 
+            requires std::is_trivially_copyable_v<T>
+        [[nodiscard]]
+        auto upload(std::span<const T> data,
+            VkDeviceSize offset = 0)
+            -> std::expected<void, VkResult>
+        {
+            return uploadBytes(std::as_bytes(data), offset);
+        }
+
+		template<typename T> 
+            requires (std::is_trivially_copyable_v<T> 
+                        && !std::is_const_v<T>)
+        [[nodiscard]]
+        auto download(std::span<T> data,
+            VkDeviceSize offset = 0)
+            -> std::expected<void, VkResult>
+        {
+            return downloadBytes(std::as_writable_bytes(data), offset);
+        }
+
     private:
         void release() noexcept;
+
+		[[nodiscard]]
+		auto mapMemory()
+			-> std::expected<void, VkResult>;
+
+        void unmapMemory() noexcept;
+
+        [[nodiscard]]
+        auto flush(VkDeviceSize offset, VkDeviceSize size)
+            -> std::expected<void, VkResult>;
+
+        [[nodiscard]]
+        auto invalidate(VkDeviceSize offset, VkDeviceSize size)
+            -> std::expected<void, VkResult>;
+
+        [[nodiscard]]
+        auto makeMappedMemoryRange(VkDeviceSize offset, VkDeviceSize size) const noexcept
+            -> VkMappedMemoryRange;
 
 	private:
         explicit Buffer(VkDevice device) noexcept;
@@ -104,8 +169,11 @@ namespace gir::vulkan
         VkDeviceSize m_size{};
         VkDeviceSize m_allocationSize{};
         VkDeviceSize m_alignment{};
+        VkDeviceSize m_nonCoherentAtomSize{ 1 };
 
         std::uint32_t m_memoryTypeIndex{};
         VkMemoryPropertyFlags m_memoryProperties{};
+
+        std::byte* m_mappedData{ nullptr };
 	};
 }

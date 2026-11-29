@@ -7,6 +7,9 @@
 #include <expected>
 #include <limits>
 #include <utility>
+#include <array>
+#include <algorithm>
+#include <vector>
 
 #include <gir/backend/vulkan/context.hpp>
 #include <gir/backend/vulkan/buffer.hpp>
@@ -413,6 +416,186 @@ auto testBufferCreation(
 	return {};
 }
 
+[[nodiscard]]
+auto testBufferDataTransfer(
+	const gir::vulkan::VulkanContext& context)
+	-> std::expected<void, VkResult>
+{
+	using gir::vulkan::Buffer;
+	using gir::vulkan::BufferDescriptor;
+
+	const std::vector<float> input
+	{
+		1.0f, 2.0f, 3.0f, 4.0f,
+		5.0f, 6.0f, 7.0f, 8.0f
+	};
+
+	std::vector<float> output(input.size());
+
+	const BufferDescriptor desc
+	{
+		.size = input.size() * sizeof(float),
+		.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+		.requiredMemoryProperties =
+			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+		.preferredMemoryProperties =
+			VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+	};
+
+	auto buffer = Buffer::create(context, desc);
+
+	if (!buffer)
+		return std::unexpected{ buffer.error() };
+	
+
+	std::println("\nBuffer Data Transfer");
+	std::println("--------------------------");
+	std::println(
+		"Persistent mapping: {}",
+		buffer->isMapped()
+	);
+
+	// 1. Upload
+	auto result = buffer->upload<float>(input);
+
+	if (!result)
+		return std::unexpected{ result.error() };
+
+	// 2. Download
+	result = buffer->download<float>(output);
+
+	if (!result)
+		return std::unexpected{ result.error() };
+
+	const bool roundTripPassed =
+		std::ranges::equal(input, output);
+
+	std::println(
+		"Full round-trip test: {}",
+		roundTripPassed
+	);
+
+	if (!roundTripPassed)
+		return std::unexpected{ VK_ERROR_INITIALIZATION_FAILED };
+
+	// 3. Partial write
+	constexpr std::array patch
+	{
+		100.0f,
+		200.0f
+	};
+
+	constexpr VkDeviceSize patchOffset =
+		2 * sizeof(float);
+
+	result = buffer->upload<float>(
+		patch,
+		patchOffset
+	);
+
+	if (!result)
+		return std::unexpected{ result.error() };
+	
+
+	result = buffer->download<float>(output);
+
+	if (!result)
+		return std::unexpected{ result.error() };
+	
+	const std::vector<float> expected
+	{
+		1.0f, 2.0f, 100.0f, 200.0f,
+		5.0f, 6.0f, 7.0f, 8.0f
+	};
+
+	const bool partialWritePassed =
+		std::ranges::equal(output, expected);
+
+	std::println(
+		"Partial write test: {}",
+		partialWritePassed
+	);
+
+	if (!partialWritePassed)
+		return std::unexpected{ VK_ERROR_INITIALIZATION_FAILED };
+	
+
+	// 4. Out-of-bounds rejection
+	const auto invalidWrite =
+		buffer->upload<float>(
+			patch,
+			buffer->size()
+		);
+
+	const bool boundsCheckPassed =
+		!invalidWrite;
+
+	std::println(
+		"Bounds rejection test: {}",
+		boundsCheckPassed
+	);
+
+	if (!boundsCheckPassed)
+	{
+		return std::unexpected{
+			VK_ERROR_INITIALIZATION_FAILED
+		};
+	}
+
+	// 5. Move mapped buffer
+	auto movedBuffer = std::move(*buffer);
+
+	const bool mappingOwnershipPassed =
+		!buffer->isMapped() &&
+		movedBuffer.isMapped();
+
+	std::println(
+		"Mapping ownership test: {}",
+		mappingOwnershipPassed
+	);
+
+	if (!mappingOwnershipPassed)
+	{
+		return std::unexpected{
+			VK_ERROR_INITIALIZATION_FAILED
+		};
+	}
+
+	result = movedBuffer.download<float>(output);
+
+	if (!result)
+	{
+		return std::unexpected{ result.error() };
+	}
+
+	const bool movedDataPassed =
+		std::ranges::equal(output, expected);
+
+	std::println(
+		"Moved buffer data test: {}",
+		movedDataPassed
+	);
+
+	if (!movedDataPassed)
+	{
+		return std::unexpected{
+			VK_ERROR_INITIALIZATION_FAILED
+		};
+	}
+
+	std::print("Final buffer contents: ");
+
+	for (const auto value : output)
+	{
+		std::print("{} ", value);
+	}
+
+	std::println("");
+
+	return {};
+}
+
 int main()
 {
 	std::println("GPU Inference Runtime");
@@ -667,6 +850,24 @@ int main()
 	}
 
 	std::println("Buffer creation test passed.");
+
+	const auto transferResult =
+		testBufferDataTransfer(*context);
+
+	if (!transferResult)
+	{
+		std::println(
+			stderr,
+			"Buffer data transfer test failed: {}",
+			static_cast<int>(
+				transferResult.error()
+				)
+		);
+
+		return EXIT_FAILURE;
+	}
+
+	std::println("Buffer data transfer test passed.");
 
 	return EXIT_SUCCESS;
 }
