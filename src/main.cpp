@@ -11,8 +11,29 @@
 #include <algorithm>
 #include <vector>
 
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+#include <filesystem>
+
 #include <gir/backend/vulkan/context.hpp>
 #include <gir/backend/vulkan/buffer.hpp>
+#include <gir/backend/vulkan/compute_pipeline.hpp>
+
+/////////////////////////////////////
+struct MatMulParams
+{
+	std::uint32_t M;
+	std::uint32_t N;
+	std::uint32_t K;
+};
+static_assert(std::is_trivially_copyable_v<MatMulParams>);
+static_assert(std::is_standard_layout_v<MatMulParams>);
+static_assert(sizeof(MatMulParams) == 12);
+static_assert(offsetof(MatMulParams, M) == 0);
+static_assert(offsetof(MatMulParams, N) == 4);
+static_assert(offsetof(MatMulParams, K) == 8);
+/////////////////////////////////////
 
 void printCapabilities(const gir::vulkan::DeviceCapabilities& caps)
 {
@@ -596,6 +617,102 @@ auto testBufferDataTransfer(
 	return {};
 }
 
+[[nodiscard]]
+auto testComputePipeline(
+	const gir::vulkan::VulkanContext& context)
+	-> std::expected<void, VkResult>
+{
+	using gir::vulkan::ComputePipeline;
+	using gir::vulkan::ComputePipelineDescriptor;
+
+	const auto shaderPath = 
+		std::filesystem::path{ GIR_SHADER_DIR } / "matmul_naive.spv";
+
+	std::println("\nCompute Pipeline");
+	std::println("--------------------------");
+
+	std::println(
+		"Shader path: {}",
+		shaderPath.string()
+	);
+
+	const ComputePipelineDescriptor desc
+	{
+		.shaderPath = shaderPath,
+
+		.entryPoint = "main",
+
+		.storageBufferCount = 3,
+
+		.pushConstantSize =
+			sizeof(MatMulParams)
+	};
+
+	auto pipeline = ComputePipeline::create(context, desc);
+
+	if (!pipeline)
+	{
+		return std::unexpected{
+			pipeline.error()
+		};
+	}
+
+	std::println(
+		"Descriptor set layout created: {}",
+		pipeline->descriptorSetLayout() !=
+		VK_NULL_HANDLE
+	);
+
+	std::println(
+		"Pipeline layout created: {}",
+		pipeline->layout() != VK_NULL_HANDLE
+	);
+
+	std::println(
+		"Compute pipeline created: {}",
+		pipeline->handle() != VK_NULL_HANDLE
+	);
+
+	std::println(
+		"Storage buffer bindings: {}",
+		pipeline->storageBufferCount()
+	);
+
+	std::println(
+		"Push constant size: {} bytes",
+		pipeline->pushConstantSize()
+	);
+
+	auto movedPipeline =
+		std::move(*pipeline);
+
+	const bool movePassed =
+		pipeline->handle() == VK_NULL_HANDLE &&
+		pipeline->layout() == VK_NULL_HANDLE &&
+		pipeline->descriptorSetLayout() ==
+		VK_NULL_HANDLE &&
+		movedPipeline.handle() != VK_NULL_HANDLE &&
+		movedPipeline.layout() != VK_NULL_HANDLE &&
+		movedPipeline.descriptorSetLayout() !=
+		VK_NULL_HANDLE;
+
+	std::println(
+		"Pipeline ownership test: {}",
+		movePassed
+	);
+
+	if (!movePassed)
+	{
+		return std::unexpected{
+			VK_ERROR_INITIALIZATION_FAILED
+		};
+	}
+
+	return {};
+}
+
+
+
 int main()
 {
 	std::println("GPU Inference Runtime");
@@ -868,6 +985,24 @@ int main()
 	}
 
 	std::println("Buffer data transfer test passed.");
+
+	const auto pipelineResult =
+		testComputePipeline(*context);
+
+	if (!pipelineResult)
+	{
+		std::println(
+			stderr,
+			"Compute pipeline test failed: {}",
+			static_cast<int>(
+				pipelineResult.error()
+				)
+		);
+
+		return EXIT_FAILURE;
+	}
+
+	std::println("Compute pipeline test passed.");
 
 	return EXIT_SUCCESS;
 }

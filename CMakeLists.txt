@@ -16,6 +16,8 @@ add_library(gir STATIC
 	src/backend/vulkan/physical_device.cpp
 	src/backend/vulkan/device_capabilities.cpp
 	src/backend/vulkan/buffer.cpp
+	src/backend/vulkan/spirv_loader.cpp
+	src/backend/vulkan/compute_pipeline.cpp
 )
 
 target_include_directories(gir PUBLIC
@@ -128,3 +130,7 @@ add_custom_target(gir_shaders
 )
 
 add_dependencies(gir_demo gir_shaders)
+
+target_compile_definitions(gir_demo PRIVATE
+    "GIR_SHADER_DIR=\"${SHADER_OUTPUT_DIR}\""
+)
