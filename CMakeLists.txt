@@ -18,6 +18,8 @@ add_library(gir STATIC
 	src/backend/vulkan/buffer.cpp
 	src/backend/vulkan/spirv_loader.cpp
 	src/backend/vulkan/compute_pipeline.cpp
+	src/backend/vulkan/descriptor_set.cpp
+	src/backend/vulkan/command_context.cpp
 )
 
 target_include_directories(gir PUBLIC

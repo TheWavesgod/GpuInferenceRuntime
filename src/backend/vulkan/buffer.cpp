@@ -79,6 +79,7 @@ namespace gir::vulkan
 		, m_memoryTypeIndex(std::exchange(other.m_memoryTypeIndex, 0))
 		, m_memoryProperties(std::exchange(other.m_memoryProperties, 0))
 		, m_mappedData(std::exchange(other.m_mappedData, nullptr))
+		, m_usage(std::exchange(other.m_usage, 0))
 	{
 	}
 
@@ -100,6 +101,7 @@ namespace gir::vulkan
 		m_memoryTypeIndex = std::exchange(other.m_memoryTypeIndex, 0);
 		m_memoryProperties = std::exchange(other.m_memoryProperties, 0);
 		m_mappedData = std::exchange(other.m_mappedData, nullptr);
+		m_usage = std::exchange(other.m_usage, 0);
 		return *this;
 	}
 
@@ -111,6 +113,7 @@ namespace gir::vulkan
 			return std::unexpected{ VK_ERROR_INITIALIZATION_FAILED };
 
 		Buffer buffer(context.device());
+		buffer.m_usage = desc.usage;
 		buffer.m_size = desc.size;
 		buffer.m_nonCoherentAtomSize = context.physicalDeviceInfo().properties.limits.nonCoherentAtomSize;
 
@@ -236,6 +239,8 @@ namespace gir::vulkan
 
 		m_memoryTypeIndex = 0;
 		m_memoryProperties = 0;
+
+		m_usage = 0;
 	}
 
 	auto Buffer::mapMemory()

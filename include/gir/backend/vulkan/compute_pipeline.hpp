@@ -41,6 +41,9 @@ namespace gir::vulkan
 			-> ComputePipeline&;
 
 		[[nodiscard]]
+		auto device() const noexcept -> VkDevice { return m_device; }
+
+		[[nodiscard]]
 		auto handle() const noexcept -> VkPipeline { return m_pipeline; }
 
 		[[nodiscard]]

@@ -12,13 +12,19 @@
 #include <vector>
 
 #include <cstddef>
-#include <cstdint>
 #include <type_traits>
 #include <filesystem>
+
+#include <mdspan>
+#include <cmath>
+#include <span>
 
 #include <gir/backend/vulkan/context.hpp>
 #include <gir/backend/vulkan/buffer.hpp>
 #include <gir/backend/vulkan/compute_pipeline.hpp>
+#include <gir/backend/vulkan/descriptor_set.hpp>
+#include <gir/backend/vulkan/command_context.hpp>
+
 
 /////////////////////////////////////
 struct MatMulParams
@@ -711,7 +717,346 @@ auto testComputePipeline(
 	return {};
 }
 
+[[nodiscard]]
+auto matmulReference(
+	std::span<const float> inputA,
+	std::span<const float> inputB,
+	const MatMulParams& params)
+	-> std::vector<float>
+{
+	using MatrixView = std::mdspan<
+		const float,
+		std::dextents<std::size_t, 2>,
+		std::layout_right
+	>;
 
+	using OutputView = std::mdspan<
+		float,
+		std::dextents<std::size_t, 2>,
+		std::layout_right
+	>;
+
+	const MatrixView A{
+		inputA.data(),
+		params.M,
+		params.K
+	};
+
+	const MatrixView B{
+		inputB.data(),
+		params.K,
+		params.N
+	};
+
+	std::vector<float> output(
+		static_cast<std::size_t>(params.M) *
+		params.N
+	);
+
+	OutputView C{
+		output.data(),
+		params.M,
+		params.N
+	};
+
+	for (std::size_t m = 0; m < params.M; ++m)
+	{
+		for (std::size_t n = 0; n < params.N; ++n)
+		{
+			double sum = 0.0;
+
+			for (std::size_t k = 0; k < params.K; ++k)
+			{
+				sum +=
+					static_cast<double>(A[m, k]) *
+					static_cast<double>(B[k, n]);
+			}
+
+			C[m, n] = static_cast<float>(sum);
+		}
+	}
+
+	return output;
+}
+
+[[nodiscard]]
+auto testGpuMatMul(const gir::vulkan::VulkanContext& context)
+-> std::expected<void, VkResult>
+{
+	using namespace gir::vulkan;
+
+	constexpr MatMulParams params
+	{
+		.M = 2,
+		.N = 2,
+		.K = 3
+	};
+
+	constexpr std::array<float, 6> inputA
+	{
+		1.0f, 2.0f, 3.0f,
+		4.0f, 5.0f, 6.0f
+	};
+
+	constexpr std::array<float, 6> inputB
+	{
+		 7.0f,  8.0f,
+		 9.0f, 10.0f,
+		11.0f, 12.0f
+	};
+
+	std::vector<float> gpuOutput(
+		params.M * params.N
+	);
+
+	const auto cpuOutput = matmulReference(
+		inputA,
+		inputB,
+		params
+	);
+
+	const auto createStorageBuffer =
+		[&context](VkDeviceSize size)
+		{
+			const BufferDescriptor desc
+			{
+				.size = size,
+				.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+				.requiredMemoryProperties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+				.preferredMemoryProperties =
+					VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+					VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+			};
+
+			return Buffer::create(context, desc);
+		};
+
+	auto bufferA = createStorageBuffer(
+		inputA.size() * sizeof(float));
+
+	if (!bufferA)
+		return std::unexpected{ bufferA.error() };
+	
+	auto bufferB = createStorageBuffer(
+		inputB.size() * sizeof(float));
+
+	if (!bufferB)
+		return std::unexpected{ bufferB.error() };
+
+	auto bufferC = createStorageBuffer(
+		gpuOutput.size() * sizeof(float));
+
+	if (!bufferC)
+		return std::unexpected{ bufferC.error() };
+	
+
+	auto result = bufferA->upload<float>(inputA);
+	if (!result)
+		return std::unexpected{ result.error() };
+	
+
+	result = bufferB->upload<float>(inputB);
+	if (!result)
+		return std::unexpected{ result.error() };
+	
+
+	const ComputePipelineDescriptor pipelineDesc
+	{
+		.shaderPath = std::filesystem::path{ GIR_SHADER_DIR } / "matmul_naive.spv",
+		.entryPoint = "main",
+		.storageBufferCount = 3,
+		.pushConstantSize = sizeof(MatMulParams)
+	};
+
+	auto pipeline = ComputePipeline::create(context, pipelineDesc);
+	if (!pipeline)
+		return std::unexpected{ pipeline.error() };
+	
+	const std::array bindings
+	{
+		StorageBufferBinding
+		{
+			.buffer = &*bufferA
+		},
+
+		StorageBufferBinding
+		{
+			.buffer = &*bufferB
+		},
+
+		StorageBufferBinding
+		{
+			.buffer = &*bufferC
+		}
+	};
+
+	auto descriptors = DescriptorSet::create(
+		context, *pipeline, bindings);
+	if (!descriptors)
+		return std::unexpected{ descriptors.error() };
+
+	auto commands = CommandContext::create(context);
+	if (!commands)
+		return std::unexpected{ commands.error() };
+	
+	result = commands->begin();
+	if (!result)
+		return std::unexpected{ result.error() };
+	const auto cmd = commands->handle();
+
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->handle());
+	
+	const auto descriptorSet = descriptors->handle();
+	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+		pipeline->layout(), 0, 1, &descriptorSet, 0, nullptr);
+	vkCmdPushConstants(cmd, pipeline->layout(), 
+		VK_SHADER_STAGE_COMPUTE_BIT,
+		0, sizeof(MatMulParams), &params);
+
+	constexpr std::uint32_t localSizeX = 16;
+	constexpr std::uint32_t localSizeY = 16;
+
+	const auto ceilDiv =
+		[](std::uint32_t value, std::uint32_t divisor)
+		{
+			return value / divisor +
+				(value % divisor != 0);
+		};
+
+	const auto groupCountX =
+		ceilDiv(params.N, localSizeX);
+	const auto groupCountY =
+		ceilDiv(params.M, localSizeY);
+
+	vkCmdDispatch(cmd, groupCountX, groupCountY, 1);
+
+	const VkMemoryBarrier2 barrier
+	{
+		.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+		.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+		.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+		.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+		.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT
+	};
+
+	const VkDependencyInfo dependency
+	{
+		.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+		.memoryBarrierCount = 1,
+		.pMemoryBarriers = &barrier
+	};
+
+	vkCmdPipelineBarrier2(cmd, &dependency);
+
+	result = commands->end();
+	if (!result)
+		return std::unexpected{ result.error() };
+	
+	result = commands->submit();
+	if (!result)
+		return std::unexpected{ result.error() };
+
+	result = commands->wait();
+	if (!result)
+		return std::unexpected{ result.error() };
+
+	result = bufferC->download<float>(gpuOutput);
+	if (!result)
+		return std::unexpected{ result.error() };
+
+	constexpr double absTolerance = 1e-4;
+	constexpr double relTolerance = 1e-4;
+
+	double maxAbsoluteError = 0.0;
+
+	bool passed = true;
+
+	for (std::size_t i = 0;
+		i < gpuOutput.size();
+		++i)
+	{
+		const double gpu = gpuOutput[i];
+		const double cpu = cpuOutput[i];
+
+		if (!std::isfinite(gpu) ||
+			!std::isfinite(cpu))
+		{
+			passed = false;
+			maxAbsoluteError =
+				std::numeric_limits<double>::infinity();
+
+			continue;
+		}
+
+		const double error =
+			std::abs(gpu - cpu);
+
+		maxAbsoluteError =
+			std::max(maxAbsoluteError, error);
+
+		const double tolerance =
+			absTolerance +
+			relTolerance * std::abs(cpu);
+
+		if (error > tolerance)
+		{
+			passed = false;
+		}
+	}
+
+	std::println("\nGPU MatMul");
+	std::println("--------------------------");
+
+	std::println(
+		"M={} N={} K={}",
+		params.M,
+		params.N,
+		params.K
+	);
+
+	std::println(
+		"Dispatch: {} x {} x 1",
+		groupCountX,
+		groupCountY
+	);
+
+	std::print("CPU result: ");
+
+	for (const auto value : cpuOutput)
+	{
+		std::print("{} ", value);
+	}
+
+	std::println("");
+
+	std::print("GPU result: ");
+
+	for (const auto value : gpuOutput)
+	{
+		std::print("{} ", value);
+	}
+
+	std::println("");
+
+	std::println(
+		"Max absolute error: {:.8e}",
+		maxAbsoluteError
+	);
+
+	std::println(
+		"MatMul correctness: {}",
+		passed ? "PASSED" : "FAILED"
+	);
+
+	if (!passed)
+	{
+		return std::unexpected{
+			VK_ERROR_INITIALIZATION_FAILED
+		};
+	}
+
+	return {};
+}
 
 int main()
 {
@@ -1003,6 +1348,24 @@ int main()
 	}
 
 	std::println("Compute pipeline test passed.");
+
+	const auto matmulResult =
+		testGpuMatMul(*context);
+
+	if (!matmulResult)
+	{
+		std::println(
+			stderr,
+			"GPU MatMul failed: {}",
+			static_cast<int>(matmulResult.error())
+		);
+
+		return EXIT_FAILURE;
+	}
+
+	std::println(
+		"First GPU MatMul completed successfully."
+	);
 
 	return EXIT_SUCCESS;
 }

@@ -51,6 +51,18 @@ namespace gir::vulkan
 			return m_buffer;
 		}
 
+		[[nodiscard]]
+		auto usage() const noexcept -> VkBufferUsageFlags
+		{
+			return m_usage;
+		}
+
+		[[nodiscard]]
+		auto device() const noexcept -> VkDevice
+		{
+			return m_device;
+		}
+
         [[nodiscard]]
         auto size() const noexcept -> VkDeviceSize
         {
@@ -175,5 +187,7 @@ namespace gir::vulkan
         VkMemoryPropertyFlags m_memoryProperties{};
 
         std::byte* m_mappedData{ nullptr };
-	};
+	
+        VkBufferUsageFlags m_usage{};
+    };
 }
